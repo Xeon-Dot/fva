@@ -37,6 +37,8 @@ impl Default for Config {
 pub struct IndexerConfig {
     pub max_file_size: u64,
     pub respect_gitignore: bool,
+    /// Seconds between background rescans while `fva serve` runs (0 = index once).
+    pub rescan_secs: u64,
 }
 
 impl Default for IndexerConfig {
@@ -44,6 +46,7 @@ impl Default for IndexerConfig {
         Self {
             max_file_size: default_max_file_size(),
             respect_gitignore: default_true(),
+            rescan_secs: default_rescan_secs(),
         }
     }
 }
@@ -156,6 +159,9 @@ fn default_true() -> bool {
 }
 fn default_max_file_size() -> u64 {
     10 * 1024 * 1024
+}
+fn default_rescan_secs() -> u64 {
+    30
 }
 fn default_frecency_db() -> String {
     ".fva/frecency".to_string()

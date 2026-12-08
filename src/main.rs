@@ -428,6 +428,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Commands::Serve => {
             engine.indexer.spawn_background_index();
 
+            // FFF's watcher only exists after its initial scan finishes; subscribe then
+            // so file edits are reindexed immediately (periodic rescan stays as fallback).
+            let watch_engine = engine.clone();
+            tokio::task::spawn_blocking(move || {
+                if watch_engine.fff.wait_for_scan(Duration::from_secs(120)) {
+                    watch_engine.spawn_watch();
+                }
+            });
+
             let server = FvaServer::new(engine.clone());
 
             let engine_shutdown = engine.clone();

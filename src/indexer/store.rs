@@ -39,22 +39,7 @@ impl ChunkStore {
     pub fn upsert_file(&self, relative_path: &str, chunks: Vec<CodeChunk>, content_hash: &Hash) {
         let hash_str = content_hash.to_hex().to_string();
         let mut inner = self.inner.write().unwrap();
-        if let Some(old_chunks) = inner.chunks_by_file.get(relative_path) {
-            let old_ids: Vec<(String, String)> = old_chunks
-                .iter()
-                .map(|c| (c.id.clone(), c.symbol_name.to_lowercase()))
-                .collect();
-            for (id, sym_key) in &old_ids {
-                if let Some(ids) = inner.chunks_by_symbol.get_mut(sym_key) {
-                    ids.retain(|i| i != id);
-                    if ids.is_empty() {
-                        inner.chunks_by_symbol.remove(sym_key);
-                    }
-                }
-                inner.chunks_by_id.remove(id);
-                inner.search_blobs.remove(id);
-            }
-        }
+        remove_chunks(&mut inner, relative_path);
 
         for chunk in &chunks {
             inner
@@ -85,6 +70,25 @@ impl ChunkStore {
             .get(relative_path)
             .map(|h| h != &hash_str)
             .unwrap_or(true)
+    }
+
+    /// Remove a file's chunks and hash entry (e.g. the file was deleted on disk).
+    pub fn remove_file(&self, relative_path: &str) {
+        let mut inner = self.inner.write().unwrap();
+        remove_chunks(&mut inner, relative_path);
+        inner.chunks_by_file.remove(relative_path);
+        inner.file_hashes.remove(relative_path);
+    }
+
+    /// All indexed relative paths (used to detect files deleted since the last scan).
+    pub fn indexed_paths(&self) -> Vec<String> {
+        self.inner
+            .read()
+            .unwrap()
+            .chunks_by_file
+            .keys()
+            .cloned()
+            .collect()
     }
 
     pub fn chunks_for_file(&self, relative_path: &str) -> Vec<CodeChunk> {
@@ -166,11 +170,90 @@ impl ChunkStore {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(id: &str, symbol: &str) -> CodeChunk {
+        CodeChunk {
+            id: id.to_string(),
+            relative_path: "src/a.rs".to_string(),
+            symbol_name: symbol.to_string(),
+            symbol_kind: "function".to_string(),
+            language: "rust".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn x() {}".to_string(),
+            line_count: 1,
+        }
+    }
+
+    #[test]
+    fn remove_file_drops_all_entries() {
+        let store = ChunkStore::new();
+        let hash = blake3::hash(b"old");
+        store.upsert_file(
+            "src/a.rs",
+            vec![chunk("a:old_fn", "old_fn"), chunk("a:other", "other")],
+            &hash,
+        );
+        assert_eq!(store.stats().indexed_files, 1);
+
+        store.remove_file("src/a.rs");
+        assert!(store.chunks_for_file("src/a.rs").is_empty());
+        assert!(store.find_symbol("old_fn").is_empty());
+        assert!(store.find_symbol("other").is_empty());
+        assert!(store.indexed_paths().is_empty());
+        assert_eq!(store.stats().total_chunks, 0);
+    }
+
+    #[test]
+    fn upsert_replaces_symbols_from_previous_version() {
+        let store = ChunkStore::new();
+        store.upsert_file(
+            "src/a.rs",
+            vec![chunk("a:old_fn", "old_fn")],
+            &blake3::hash(b"old"),
+        );
+        store.upsert_file(
+            "src/a.rs",
+            vec![chunk("a:new_fn", "new_fn")],
+            &blake3::hash(b"new"),
+        );
+        assert!(store.find_symbol("old_fn").is_empty());
+        assert_eq!(store.find_symbol("new_fn").len(), 1);
+        assert_eq!(store.stats().total_chunks, 1);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct IndexStats {
     pub indexed_files: usize,
     pub total_chunks: usize,
     pub total_symbols: usize,
+}
+
+/// Drop all chunk entries belonging to `relative_path` from the maps (not the file entry).
+fn remove_chunks(inner: &mut ChunkStoreInner, relative_path: &str) {
+    let old_ids: Vec<(String, String)> = inner
+        .chunks_by_file
+        .get(relative_path)
+        .map(|old| {
+            old.iter()
+                .map(|c| (c.id.clone(), c.symbol_name.to_lowercase()))
+                .collect()
+        })
+        .unwrap_or_default();
+    for (id, sym_key) in old_ids {
+        if let Some(ids) = inner.chunks_by_symbol.get_mut(&sym_key) {
+            ids.retain(|i| i != &id);
+            if ids.is_empty() {
+                inner.chunks_by_symbol.remove(&sym_key);
+            }
+        }
+        inner.chunks_by_id.remove(&id);
+        inner.search_blobs.remove(&id);
+    }
 }
 
 /// Resolve a relative path safely within the project root.

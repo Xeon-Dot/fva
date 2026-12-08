@@ -106,7 +106,8 @@ impl Indexer {
             })
             .await;
         *self.scanning.write().unwrap() = false;
-        if result.is_ok() {
+        // Skip the full-snapshot persist when a rescan found no changes.
+        if matches!(result, Ok(n) if n > 0) {
             let _ = self.vectors.persist();
             let _ = self.graph.persist();
         }
@@ -118,6 +119,23 @@ impl Indexer {
         if let Some(ref pb) = progress {
             pb.set_length(files.len() as u64);
         }
+
+        // Drop files deleted since the last scan so stale chunks don't linger.
+        // shortcut: call graph keeps stale edges for deleted files; per-file graph
+        // removal needed if deleted-file hits become a problem.
+        let live: std::collections::HashSet<String> = files
+            .iter()
+            .filter_map(|p| safe_relative_path(&self.root, p))
+            .collect();
+        for rel in self.store.indexed_paths() {
+            if !live.contains(&rel) {
+                tracing::info!("removed from index (deleted): {rel}");
+                self.store.remove_file(&rel);
+                let _ = self.vectors.remove_file(&rel).await;
+                let _ = self.bm25.remove_file(&rel);
+            }
+        }
+
         tracing::info!("indexing {} source files", files.len());
 
         // Phase 1 (rayon, sync, CPU-bound): read -> parse -> chunk -> embed
@@ -248,10 +266,13 @@ impl Indexer {
         builder.hidden(false);
         builder.follow_links(false);
 
+        // Never index FVA's own data (LanceDB writes JSON manifests, which would
+        // otherwise be parsed as source in non-git dirs where .fva/.gitignore is ignored).
+        let data_dir = self.root.join(".fva");
         let mut files = Vec::new();
         for entry in builder.build().flatten() {
             let path = entry.path();
-            if !path.is_file() || !is_indexable(path) {
+            if !path.is_file() || path.starts_with(&data_dir) || !is_indexable(path) {
                 continue;
             }
             let size = path.metadata().map(|m| m.len()).unwrap_or(0);
@@ -263,12 +284,74 @@ impl Indexer {
         Ok(files)
     }
 
-    /// Run initial index in background task.
+    /// Incrementally reindex exactly the given changed paths and prune the removed ones.
+    /// Used by the filesystem watcher so edits are reflected without a full rescan.
+    pub async fn reindex_paths(&self, changed: &[PathBuf], removed: &[PathBuf]) -> Result<usize> {
+        let data_dir = self.root.join(".fva");
+        let parsed: Vec<ParsedFile> = changed
+            .iter()
+            .filter(|p| {
+                p.is_file()
+                    && p.starts_with(&self.root)
+                    && !p.starts_with(&data_dir)
+                    && is_indexable(p)
+            })
+            .filter_map(|p| match self.parse_and_embed(p) {
+                Ok(Some(v)) => Some(v),
+                Ok(None) => None,
+                Err(e) => {
+                    tracing::warn!("failed to reindex {}: {e}", p.display());
+                    None
+                }
+            })
+            .collect();
+
+        for (relative, hash, chunks, vectors) in &parsed {
+            self.commit_file(relative, hash, chunks, vectors).await;
+        }
+        for path in removed {
+            self.remove_path(path).await;
+        }
+
+        Ok(parsed.iter().map(|(_, _, c, _)| c.len()).sum())
+    }
+
+    /// Drop a deleted path from every index (if it is a directory, everything under it).
+    async fn remove_path(&self, path: &Path) {
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return;
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let prefix = format!("{rel}/");
+        for indexed in self.store.indexed_paths() {
+            if indexed == rel || indexed.starts_with(&prefix) {
+                tracing::info!("removed from index (deleted): {indexed}");
+                self.store.remove_file(&indexed);
+                let _ = self.vectors.remove_file(&indexed).await;
+                let _ = self.bm25.remove_file(&indexed);
+            }
+        }
+    }
+
+    /// Run initial index in background task, then rescan periodically so edits made
+    /// while the MCP server is running get picked up (incremental: unchanged files
+    /// are skipped by content hash). The watcher path (`reindex_paths`) is the fast
+    /// path; this loop is the fallback when the watcher is unavailable.
     pub fn spawn_background_index(self: &Arc<Self>) {
         let indexer = Arc::clone(self);
         tokio::spawn(async move {
             if let Err(e) = indexer.index_all_with_progress(false).await {
                 tracing::error!("background index failed: {e}");
+            }
+            let interval = Duration::from_secs(indexer.config.rescan_secs);
+            if interval.is_zero() {
+                return;
+            }
+            loop {
+                tokio::time::sleep(interval).await;
+                if let Err(e) = indexer.index_all_with_progress(false).await {
+                    tracing::error!("background rescan failed: {e}");
+                }
             }
         });
     }

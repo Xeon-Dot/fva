@@ -83,6 +83,22 @@ impl Bm25Index {
         Ok(())
     }
 
+    /// Remove all docs for `relative_path` (file deleted on disk).
+    pub fn remove_file(&self, relative_path: &str) -> Result<()> {
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|e| FvaError::Indexer(format!("bm25 lock: {e}")))?;
+        writer.delete_term(Term::from_field_text(self.path, relative_path));
+        writer
+            .commit()
+            .map_err(|e| FvaError::Indexer(format!("bm25 commit: {e}")))?;
+        self.reader
+            .reload()
+            .map_err(|e| FvaError::Indexer(format!("bm25 reload: {e}")))?;
+        Ok(())
+    }
+
     /// BM25-scored `(chunk_id, score)` pairs. Returns empty on unparsable queries.
     pub fn search(&self, query: &str, limit: usize) -> Vec<(String, f32)> {
         if query.trim().is_empty() || limit == 0 {
@@ -174,6 +190,20 @@ mod tests {
             "old docs must be gone after re-upsert"
         );
         assert!(!index.search("new_symbol", 10).is_empty());
+    }
+
+    #[test]
+    fn remove_file_drops_docs() {
+        let index = Bm25Index::new().expect("bm25");
+        index
+            .upsert_file(
+                "src/a.rs",
+                &[chunk("1", "gone_symbol", "unique content qqq")],
+            )
+            .expect("upsert");
+        assert!(!index.search("gone_symbol", 10).is_empty());
+        index.remove_file("src/a.rs").expect("remove");
+        assert!(index.search("gone_symbol", 10).is_empty());
     }
 
     #[test]

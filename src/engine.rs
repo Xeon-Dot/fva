@@ -1,7 +1,10 @@
 //! FVA engine — orchestrates all subsystems.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use fff_search::{WatchEvent, WatchEventKind, WatchOptions};
 
 use crate::config::Config;
 use crate::embedding::{Embedder, build_embedder};
@@ -91,5 +94,61 @@ impl FvaEngine {
         let _ = self.graph.persist();
         let _ = self.wiki.persist();
         self.fff.shutdown();
+    }
+
+    /// Subscribe to FFF's filesystem watcher and reindex changed files as soon as
+    /// they change (vite-style), instead of waiting for the periodic rescan.
+    /// Returns `false` when the watcher is disabled or its initial scan is not done.
+    pub fn spawn_watch(self: &Arc<Self>) -> bool {
+        let indexer = Arc::clone(&self.indexer);
+        let handle = tokio::runtime::Handle::current();
+
+        let callback = move |_id, events: &[WatchEvent]| {
+            let mut changed = HashSet::new();
+            let mut removed = HashSet::new();
+            let mut full_rescan = false;
+            for event in events {
+                match event.kind {
+                    WatchEventKind::Created | WatchEventKind::Modified => {
+                        changed.insert(event.path.clone());
+                    }
+                    WatchEventKind::Removed => {
+                        removed.insert(event.path.clone());
+                    }
+                    WatchEventKind::Renamed => {
+                        changed.insert(event.path.clone());
+                        if let Some(from) = &event.from {
+                            removed.insert(from.clone());
+                        }
+                    }
+                    WatchEventKind::Rescan => full_rescan = true,
+                }
+            }
+
+            let indexer = Arc::clone(&indexer);
+            handle.spawn(async move {
+                let result = if full_rescan {
+                    if indexer.is_scanning() {
+                        return; // the periodic rescan is already covering it
+                    }
+                    indexer.index_all_with_progress(false).await
+                } else {
+                    let changed: Vec<PathBuf> = changed.into_iter().collect();
+                    let removed: Vec<PathBuf> = removed.into_iter().collect();
+                    indexer.reindex_paths(&changed, &removed).await
+                };
+                if let Err(e) = result {
+                    tracing::warn!("watcher reindex failed: {e}");
+                }
+            });
+        };
+
+        match self.fff.picker.watch("", WatchOptions::default(), callback) {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::warn!("file watcher unavailable ({e}); relying on periodic rescan");
+                false
+            }
+        }
     }
 }
