@@ -26,15 +26,17 @@ jobs:
       matrix:
         include:
           # Keep 24.04 (not 26.04) so release binaries link against an older glibc.
-          - os: blacksmith-32vcpu-ubuntu-2404
+          # 8 vCPU: Blacksmith metrics showed 32 vCPU idles at ~3% CPU p50; 8 is the
+          # cost-efficient size (macOS p95 was ~100%, so it keeps its 12 vCPU).
+          - os: blacksmith-8vcpu-ubuntu-2404
             target: x86_64-unknown-linux-gnu
             artifact_name: fva-linux-amd64
             archive_ext: tar.gz
-          - os: blacksmith-32vcpu-ubuntu-2404-arm
+          - os: blacksmith-8vcpu-ubuntu-2404-arm
             target: aarch64-unknown-linux-gnu
             artifact_name: fva-linux-arm64
             archive_ext: tar.gz
-          - os: blacksmith-32vcpu-windows-2025
+          - os: blacksmith-8vcpu-windows-2025
             target: x86_64-pc-windows-msvc
             artifact_name: fva-windows-amd64
             archive_ext: zip
