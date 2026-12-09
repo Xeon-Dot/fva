@@ -75,15 +75,15 @@ impl FffEngine {
         let frecency_db = resolve_db_path(&base_path, &config.frecency_db);
         let history_db = resolve_db_path(&base_path, &config.history_db);
 
-        if let Some(parent) = frecency_db.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                tracing::warn!("cannot create frecency dir {}: {e}", parent.display());
-            }
+        if let Some(parent) = frecency_db.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            tracing::warn!("cannot create frecency dir {}: {e}", parent.display());
         }
-        if let Some(parent) = history_db.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                tracing::warn!("cannot create history dir {}: {e}", parent.display());
-            }
+        if let Some(parent) = history_db.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            tracing::warn!("cannot create history dir {}: {e}", parent.display());
         }
 
         match FrecencyTracker::open(&frecency_db) {

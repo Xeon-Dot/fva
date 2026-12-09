@@ -245,7 +245,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let root = config.resolve_root(cli.path.as_deref())?;
 
-    let mut config = config;
     let serve = matches!(cli.command.as_ref(), None | Some(Commands::Serve));
     let mut data_dir = config.resolve_data_dir(&root);
     if !data_dir.starts_with(&root) {
