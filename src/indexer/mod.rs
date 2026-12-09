@@ -41,6 +41,9 @@ pub struct Indexer {
     root: PathBuf,
     config: IndexerConfig,
     sandbox: bool,
+    /// Whether `root` sits in a git repo; outside one, hidden dirs hold caches
+    /// (`~/.cargo`, `~/.rustup`) rather than sources, so skip them.
+    is_git_repo: bool,
     store: Arc<ChunkStore>,
     parser: Arc<RwLock<AstParser>>,
     scanning: Arc<RwLock<bool>>,
@@ -65,10 +68,12 @@ impl Indexer {
     ) -> Self {
         let root = dunce::canonicalize(&root).unwrap_or(root);
         let root = dunce::simplified(&root).to_path_buf();
+        let is_git_repo = git2::Repository::discover(&root).is_ok();
         Self {
             root,
             config,
             sandbox,
+            is_git_repo,
             store: Arc::new(ChunkStore::new()),
             parser: Arc::new(RwLock::new(AstParser::new())),
             scanning: Arc::new(RwLock::new(false)),
@@ -263,7 +268,7 @@ impl Indexer {
         let mut builder = WalkBuilder::new(&self.root);
         builder.git_ignore(self.config.respect_gitignore);
         builder.git_global(self.config.respect_gitignore);
-        builder.hidden(false);
+        builder.hidden(!self.is_git_repo);
         builder.follow_links(false);
 
         // Never index FVA's own data (LanceDB writes JSON manifests, which would
@@ -288,12 +293,21 @@ impl Indexer {
     /// Used by the filesystem watcher so edits are reflected without a full rescan.
     pub async fn reindex_paths(&self, changed: &[PathBuf], removed: &[PathBuf]) -> Result<usize> {
         let data_dir = self.root.join(".fva");
+        let is_skipped = |p: &Path| {
+            // Outside git repos, hidden paths are caches, not sources.
+            !self.is_git_repo
+                && p.strip_prefix(&self.root).ok().is_some_and(|rel| {
+                    rel.components()
+                        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+                })
+        };
         let parsed: Vec<ParsedFile> = changed
             .iter()
             .filter(|p| {
                 p.is_file()
                     && p.starts_with(&self.root)
                     && !p.starts_with(&data_dir)
+                    && !is_skipped(p)
                     && is_indexable(p)
             })
             .filter_map(|p| match self.parse_and_embed(p) {

@@ -68,6 +68,17 @@ impl FffEngine {
         let base_path = discover_git_root(base_path.as_ref())?;
         tracing::info!("FFF indexing root: {}", base_path);
 
+        // fff-search refuses HOME and the filesystem root unless told not to.
+        // A user who launches FVA from HOME means it, so allow it (hidden dirs
+        // are still skipped outside git repos).
+        let is_home = dirs::home_dir()
+            .and_then(|home| dunce::canonicalize(home).ok())
+            .zip(dunce::canonicalize(&base_path).ok())
+            .is_some_and(|(home, base)| home == base);
+        if is_home {
+            tracing::warn!("indexing the home directory — hidden files and cache dirs are skipped");
+        }
+
         let shared_picker = SharedFilePicker::default();
         let shared_frecency = SharedFrecency::default();
         let shared_query_tracker = SharedQueryTracker::default();
@@ -119,6 +130,7 @@ impl FffEngine {
                     config.max_cached_files,
                 )),
                 follow_symlinks: false,
+                enable_home_dir_scanning: is_home,
                 ..Default::default()
             },
         )?;
