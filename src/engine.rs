@@ -33,7 +33,12 @@ pub struct FvaEngine {
 impl FvaEngine {
     pub async fn new(config: Config, root: PathBuf) -> Result<Self> {
         let data_dir = config.resolve_data_dir(&root);
+        Self::new_in(config, root, data_dir).await
+    }
 
+    /// Like [`FvaEngine::new`] but stores per-project state under `data_dir`, so a
+    /// server can fall back to a writable location when the default one is protected.
+    pub async fn new_in(config: Config, root: PathBuf, data_dir: PathBuf) -> Result<Self> {
         let fff = FffEngine::new(&root, &config.fff)?;
         let embedder = build_embedder(&config.embedding)?;
         let vectors = Arc::new(

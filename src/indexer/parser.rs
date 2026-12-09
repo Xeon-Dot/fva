@@ -41,7 +41,18 @@ impl AstParser {
                     chunks
                 }
             }
-            Err(_) => fallback_chunks(source),
+            Err(e) => {
+                // e.g. a protected cache dir blocks grammar downloads; degrade, don't die.
+                static WARNED: std::sync::Once = std::sync::Once::new();
+                WARNED.call_once(|| {
+                    tracing::warn!(
+                        language,
+                        error = %e,
+                        "tree-sitter parse failed; using line-based chunks"
+                    );
+                });
+                fallback_chunks(source)
+            }
         }
     }
 }

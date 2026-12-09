@@ -203,17 +203,27 @@ fn init_logging(config: &Config, cli_level: Option<&str>) {
     }
 }
 
-fn ensure_data_dirs(config: &Config, root: &std::path::Path) {
-    let data_dir = config.resolve_data_dir(root);
-    let _ = std::fs::create_dir_all(&data_dir);
-    let _ = std::fs::create_dir_all(data_dir.join("frecency"));
-    let _ = std::fs::create_dir_all(data_dir.join("history"));
-    let _ = std::fs::create_dir_all(data_dir.join("vectors"));
+fn ensure_data_dirs(data_dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(data_dir)?;
+    std::fs::create_dir_all(data_dir.join("frecency"))?;
+    std::fs::create_dir_all(data_dir.join("history"))?;
+    std::fs::create_dir_all(data_dir.join("vectors"))?;
     // ponytail: auto-gitignore .fva contents so host repos stay clean
     let gitignore = data_dir.join(".gitignore");
     if !gitignore.exists() {
         let _ = std::fs::write(&gitignore, "*\n");
     }
+    Ok(())
+}
+
+/// A writable data dir for when the project's `.fva` is protected (sandboxed HOME).
+/// Keyed by project root so two protected projects don't share one index.
+fn fallback_data_dir(root: &std::path::Path) -> std::path::PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    root.hash(&mut hasher);
+    let user = std::env::var("USER").unwrap_or_else(|_| "fva".into());
+    std::env::temp_dir().join(format!("fva-data-{user}-{:08x}", hasher.finish() as u32))
 }
 
 #[tokio::main]
@@ -234,11 +244,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging(&config, cli.log_level.as_deref());
 
     let root = config.resolve_root(cli.path.as_deref())?;
-    ensure_data_dirs(&config, &root);
+
+    let mut config = config;
+    let serve = matches!(cli.command.as_ref(), None | Some(Commands::Serve));
+    let mut data_dir = config.resolve_data_dir(&root);
+    if let Err(e) = ensure_data_dirs(&data_dir) {
+        if !serve {
+            return Err(format!("cannot create data dir {}: {e}", data_dir.display()).into());
+        }
+        // MCP clients often sandbox HOME; keep serving and log instead of exiting.
+        let fallback = fallback_data_dir(&root);
+        tracing::warn!(
+            "data dir {} is not writable ({e}); continuing with {}",
+            data_dir.display(),
+            fallback.display()
+        );
+        ensure_data_dirs(&fallback).map_err(|e| {
+            format!(
+                "cannot create fallback data dir {}: {e}",
+                fallback.display()
+            )
+        })?;
+        config.fff.frecency_db = fallback.join("frecency").to_string_lossy().into_owned();
+        config.fff.history_db = fallback.join("history").to_string_lossy().into_owned();
+        data_dir = fallback;
+    }
 
     tracing::info!("FVA starting — root: {}", root.display());
 
-    let engine = Arc::new(FvaEngine::new(config, root).await?);
+    let engine = Arc::new(FvaEngine::new_in(config, root, data_dir).await?);
 
     // Wait for FFF scan in background
     let fff_clone = engine.fff.clone();
