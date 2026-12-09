@@ -6,8 +6,7 @@ Rust binary crate (edition 2024). Hybrid codebase search engine exposing MCP ser
 
 ```bash
 cargo build --release          # binary: target/release/fva
-cargo test                     # integration tests in tests/
-cargo test --features bench    # bench tests gated behind `bench` feature
+cargo test                     # integration tests in tests/ (bench is a default feature)
 cargo test --test vector_search_lancedb  # single integration test
 cargo clippy                   # lint
 cargo fmt --check              # formatting
@@ -17,7 +16,7 @@ Requires Rust 1.75+. Uses sccache (configured in `.cargo/config.toml`).
 
 ## Features
 
-- `default` = `["mimalloc", "lancedb"]`
+- `default` = `["mimalloc", "lancedb", "bench"]`
 - `bench` — enables `fva bench` subcommand and bench module
 
 ## Source Layout

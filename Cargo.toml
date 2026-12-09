@@ -66,7 +66,7 @@ futures = "0.3"
 tantivy = "0.26"
 
 [features]
-default = ["mimalloc", "lancedb"]
+default = ["mimalloc", "lancedb", "bench"]
 mimalloc = ["dep:mimalloc"]
 lancedb = ["dep:lancedb", "dep:arrow-array", "dep:arrow-schema"]
 bench = []
