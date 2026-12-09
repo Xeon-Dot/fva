@@ -248,6 +248,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = config;
     let serve = matches!(cli.command.as_ref(), None | Some(Commands::Serve));
     let mut data_dir = config.resolve_data_dir(&root);
+    if !data_dir.starts_with(&root) {
+        tracing::info!(
+            "no git repo at {}; keeping index data in {}",
+            root.display(),
+            data_dir.display()
+        );
+    }
     if let Err(e) = ensure_data_dirs(&data_dir) {
         if !serve {
             return Err(format!("cannot create data dir {}: {e}", data_dir.display()).into());
@@ -265,8 +272,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 fallback.display()
             )
         })?;
-        config.fff.frecency_db = fallback.join("frecency").to_string_lossy().into_owned();
-        config.fff.history_db = fallback.join("history").to_string_lossy().into_owned();
         data_dir = fallback;
     }
 

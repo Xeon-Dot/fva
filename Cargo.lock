@@ -2350,7 +2350,7 @@ dependencies = [
 
 [[package]]
 name = "fva"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "arrow-array",
  "arrow-schema",

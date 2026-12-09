@@ -312,7 +312,25 @@ impl Config {
     }
 
     pub fn resolve_data_dir(&self, root: &Path) -> PathBuf {
-        root.join(".fva")
+        // `<root>/.fva` is gitignored inside a repository, but outside one the
+        // file watcher does not ignore it: FVA's own writes (vector store,
+        // frecency DB, graph) would be reindexed, feeding themselves forever.
+        if git2::Repository::discover(root).is_ok() {
+            return root.join(".fva");
+        }
+
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        root.hash(&mut hasher);
+        let name = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("project");
+        dirs::cache_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("fva")
+            .join("projects")
+            .join(format!("{name}-{:08x}", hasher.finish() as u32))
     }
 }
 
@@ -346,6 +364,22 @@ mod tests {
             .join("fva")
             .join("config.toml");
         assert_eq!(Config::global_config_path(), expected);
+    }
+
+    #[test]
+    fn data_dir_moves_outside_non_git_roots() {
+        let dir = TempDir::new().expect("tempdir");
+        let config = Config::default();
+        let root = dir.path();
+
+        // Non-git root: never inside the tree, so the watcher cannot reindex it.
+        let outside = config.resolve_data_dir(root);
+        assert!(!outside.starts_with(root), "got {}", outside.display());
+        assert_eq!(outside, config.resolve_data_dir(root), "must be stable");
+
+        // A git repo keeps the classic in-tree location (gitignored).
+        git2::Repository::init(root).expect("git init");
+        assert_eq!(config.resolve_data_dir(root), root.join(".fva"));
     }
 
     #[test]
