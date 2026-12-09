@@ -12,7 +12,6 @@ use fva::engine::FvaEngine;
 use fva::mcp::FvaServer;
 use fva::util::parse_tags;
 
-#[cfg(feature = "mimalloc")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -62,7 +61,6 @@ enum Commands {
         command: WikiCommands,
     },
     /// Run performance benchmarks (Phase 5).
-    #[cfg(feature = "bench")]
     Bench {
         /// Benchmark iterations per operation.
         #[arg(short, long, default_value_t = 5)]
@@ -320,7 +318,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             engine.shutdown().await;
         }
 
-        #[cfg(feature = "bench")]
         Commands::Bench {
             iterations,
             warmup,

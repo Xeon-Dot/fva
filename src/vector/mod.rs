@@ -1,9 +1,7 @@
 //! Vector storage for semantic code search.
 
-#[cfg(feature = "lancedb")]
 mod lancedb;
 
-#[cfg(feature = "lancedb")]
 pub use lancedb::LanceDbVectorStore;
 
 use crate::indexer::chunker::CodeChunk;

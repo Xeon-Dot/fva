@@ -1,4 +1,4 @@
-//! LanceDB vector store round-trip tests (feature-gated; run with --features lancedb).
+//! LanceDB vector store round-trip tests.
 
 mod common;
 

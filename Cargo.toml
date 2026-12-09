@@ -51,25 +51,19 @@ chrono = "0.4"
 serde_yaml = { package = "serde_yaml_ng", version = "0.10" }
 reqwest = { version = "0.13", features = ["json", "rustls", "blocking"], default-features = false }
 
-# Allocator (optional performance boost)
-mimalloc = { version = "0.1", optional = true }
+# Allocator (performance)
+mimalloc = { version = "0.1" }
 
 # LanceDB (native vector store — the only vector backend)
-lancedb = { version = "0.37", optional = true }
-arrow-array = { version = "58", optional = true }
-arrow-schema = { version = "58", optional = true }
+lancedb = { version = "0.37" }
+arrow-array = "58"
+arrow-schema = "58"
 
 # Async stream utilities for LanceDB query results
 futures = "0.3"
 
 # BM25 lexical search (hybrid Stage 1c)
 tantivy = "0.26"
-
-[features]
-default = ["mimalloc", "lancedb", "bench"]
-mimalloc = ["dep:mimalloc"]
-lancedb = ["dep:lancedb", "dep:arrow-array", "dep:arrow-schema"]
-bench = []
 
 [profile.release]
 lto = "fat"

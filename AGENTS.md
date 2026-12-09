@@ -6,7 +6,7 @@ Rust binary crate (edition 2024). Hybrid codebase search engine exposing MCP ser
 
 ```bash
 cargo build --release          # binary: target/release/fva
-cargo test                     # integration tests in tests/ (bench is a default feature)
+cargo test                     # integration tests in tests/
 cargo test --test vector_search_lancedb  # single integration test
 cargo clippy                   # lint
 cargo fmt --check              # formatting
@@ -16,8 +16,7 @@ Requires Rust 1.75+. Uses sccache (configured in `.cargo/config.toml`).
 
 ## Features
 
-- `default` = `["mimalloc", "lancedb", "bench"]`
-- `bench` — enables `fva bench` subcommand and bench module
+All dependencies are always built in — no feature flags, no `--no-default-features` build that loses core functionality.
 
 ## Source Layout
 
@@ -57,7 +56,7 @@ Requires Rust 1.75+. Uses sccache (configured in `.cargo/config.toml`).
 - `cargo test` needs network on first run (downloads tree-sitter grammar data for test fixtures)
 - LanceDB vector store is async — `LanceDbVectorStore::open()` is an `async fn`
 - `.fva/` directory is sandboxed to project root — never index outside it
-- `bench` module is fully `#[cfg(feature = "bench")]` — won't compile references without it
+- `bench` module compiles into every build — no cfg gate to keep in sync
 - The `fva search` and `fva status` subcommands auto-index if no index exists yet
 - **Two separate vector stores:** LanceDB for code chunks (`vectors/`), bincode file for wiki (`wiki_vectors.bin`) — they are independent
 - **Dimension mismatch wipes the LanceDB table** — changing embedding dimensions drops and recreates the vector store
