@@ -81,7 +81,14 @@ try {
     $sumsPath = Join-Path $tempDir "SHA256SUMS.txt"
     try {
         Invoke-WebRequest -Uri (Get-AssetUrl "SHA256SUMS.txt") -OutFile $sumsPath -UseBasicParsing
-        $expected = (Get-Content $sumsPath | Where-Object { $_ -match [regex]::Escape($artifact) } | ForEach-Object { ($_ -split '\s+', 2)[0] } | Select-Object -First 1)
+        $expected = $null
+        foreach ($line in Get-Content -Path $sumsPath) {
+            $parts = $line.Trim() -split '\s+', 2
+            if ($parts.Count -eq 2 -and $parts[1].Trim().TrimStart('*') -eq $artifact) {
+                $expected = $parts[0].Trim()
+                break
+            }
+        }
         if (-not $expected) {
             throw "checksum entry not found for $artifact"
         }
@@ -89,12 +96,25 @@ try {
         Write-Step "checksum verified"
     }
     catch {
-        Write-Step "checksum file unavailable or invalid; skipping verification"
+        Write-Step "checksum verification skipped: $($_.Exception.Message)"
     }
 
     Write-Step "extracting archive"
     $extractDir = Join-Path $tempDir "extract"
-    Expand-Archive -Path $archivePath -DestinationPath $extractDir -Force
+    if (Test-Path $extractDir) {
+        Remove-Item -Path $extractDir -Recurse -Force
+    }
+    # Expand-Archive calls a ZipFile overload that is missing on some PowerShell
+    # builds (PS 7.7 "no overload for ExtractToDirectory"). Use the 2-arg API,
+    # with bsdtar as a fallback.
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $extractDir)
+    }
+    catch {
+        New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+        tar -xf $archivePath -C $extractDir
+    }
 
     $sourceBinary = Join-Path $extractDir $BinaryName
     if (-not (Test-Path $sourceBinary)) {
