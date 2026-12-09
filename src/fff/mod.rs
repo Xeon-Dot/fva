@@ -68,17 +68,6 @@ impl FffEngine {
         let base_path = discover_git_root(base_path.as_ref())?;
         tracing::info!("FFF indexing root: {}", base_path);
 
-        // fff-search refuses HOME and the filesystem root unless told not to.
-        // A user who launches FVA from HOME means it, so allow it (hidden dirs
-        // are still skipped outside git repos).
-        let is_home = dirs::home_dir()
-            .and_then(|home| dunce::canonicalize(home).ok())
-            .zip(dunce::canonicalize(&base_path).ok())
-            .is_some_and(|(home, base)| home == base);
-        if is_home {
-            tracing::warn!("indexing the home directory — hidden files and cache dirs are skipped");
-        }
-
         let shared_picker = SharedFilePicker::default();
         let shared_frecency = SharedFrecency::default();
         let shared_query_tracker = SharedQueryTracker::default();
@@ -130,7 +119,6 @@ impl FffEngine {
                     config.max_cached_files,
                 )),
                 follow_symlinks: false,
-                enable_home_dir_scanning: is_home,
                 ..Default::default()
             },
         )?;
@@ -143,6 +131,23 @@ impl FffEngine {
         })
     }
 
+    /// An engine without a picker: the root was refused (HOME / filesystem root).
+    /// Search tools return errors, but the MCP server keeps running.
+    pub fn degraded(base_path: &str) -> Self {
+        tracing::warn!("FFF disabled for this root; search tools will return errors");
+        Self {
+            picker: SharedFilePicker::default(),
+            frecency: SharedFrecency::default(),
+            query_tracker: SharedQueryTracker::default(),
+            base_path: Arc::new(RwLock::new(base_path.to_string())),
+        }
+    }
+
+    /// True when the engine has no picker (see [`FffEngine::degraded`]).
+    pub fn is_degraded(&self) -> bool {
+        self.picker.read().map(|g| g.is_none()).unwrap_or(true)
+    }
+
     pub fn wait_for_scan(&self, timeout: Duration) -> bool {
         self.picker.wait_for_scan(timeout)
     }
@@ -152,7 +157,7 @@ impl FffEngine {
             .read()
             .ok()
             .and_then(|g| g.as_ref().map(|p| p.is_scan_active()))
-            .unwrap_or(true)
+            .unwrap_or(false)
     }
 
     pub fn total_files(&self) -> usize {
@@ -257,6 +262,20 @@ impl FffEngine {
         {
             picker.stop_background_monitor();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn degraded_engine_has_no_picker() {
+        let engine = FffEngine::degraded("/tmp/refused-root");
+        assert!(engine.is_degraded());
+        assert_eq!(engine.total_files(), 0);
+        assert!(!engine.is_scanning());
+        assert!(engine.find_files("anything", 0, 10).is_err());
     }
 }
 

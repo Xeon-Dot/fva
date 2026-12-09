@@ -276,7 +276,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("FVA starting — root: {}", root.display());
 
-    let engine = Arc::new(FvaEngine::new_in(config, root, data_dir).await?);
+    let engine = Arc::new(FvaEngine::new_in(config, root, data_dir, serve).await?);
 
     // Wait for FFF scan in background
     let fff_clone = engine.fff.clone();
@@ -464,16 +464,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         Commands::Serve => {
-            engine.indexer.spawn_background_index();
+            if engine.fff.is_degraded() {
+                tracing::warn!(
+                    "indexing is disabled for this root; serving MCP with empty results"
+                );
+            } else {
+                engine.indexer.spawn_background_index();
 
-            // FFF's watcher only exists after its initial scan finishes; subscribe then
-            // so file edits are reindexed immediately (periodic rescan stays as fallback).
-            let watch_engine = engine.clone();
-            tokio::task::spawn_blocking(move || {
-                if watch_engine.fff.wait_for_scan(Duration::from_secs(120)) {
-                    watch_engine.spawn_watch();
-                }
-            });
+                // FFF's watcher only exists after its initial scan finishes; subscribe then
+                // so file edits are reindexed immediately (periodic rescan stays as fallback).
+                let watch_engine = engine.clone();
+                tokio::task::spawn_blocking(move || {
+                    if watch_engine.fff.wait_for_scan(Duration::from_secs(120)) {
+                        watch_engine.spawn_watch();
+                    }
+                });
+            }
 
             let server = FvaServer::new(engine.clone());
 

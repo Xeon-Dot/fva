@@ -8,7 +8,7 @@ use fff_search::{WatchEvent, WatchEventKind, WatchOptions};
 
 use crate::config::Config;
 use crate::embedding::{Embedder, build_embedder};
-use crate::error::Result;
+use crate::error::{FvaError, Result};
 use crate::fff::FffEngine;
 use crate::graph::CallGraphStore;
 use crate::indexer::Indexer;
@@ -33,12 +33,19 @@ pub struct FvaEngine {
 impl FvaEngine {
     pub async fn new(config: Config, root: PathBuf) -> Result<Self> {
         let data_dir = config.resolve_data_dir(&root);
-        Self::new_in(config, root, data_dir).await
+        Self::new_in(config, root, data_dir, false).await
     }
 
     /// Like [`FvaEngine::new`] but stores per-project state under `data_dir`, so a
     /// server can fall back to a writable location when the default one is protected.
-    pub async fn new_in(mut config: Config, root: PathBuf, data_dir: PathBuf) -> Result<Self> {
+    /// With `allow_degraded`, a refused root (HOME / filesystem root) yields a
+    /// degraded engine instead of an error — for the MCP server, which must stay up.
+    pub async fn new_in(
+        mut config: Config,
+        root: PathBuf,
+        data_dir: PathBuf,
+        allow_degraded: bool,
+    ) -> Result<Self> {
         // FFF writes its frecency/history DBs during normal use. Keep them with
         // the rest of the state so nothing lands inside the project tree when
         // the data dir lives elsewhere (non-git roots, protected dirs).
@@ -52,7 +59,17 @@ impl FvaEngine {
             }
         }
 
-        let fff = FffEngine::new(&root, &config.fff)?;
+        let fff = match FffEngine::new(&root, &config.fff) {
+            Ok(fff) => fff,
+            Err(FvaError::Fff(fff_search::Error::FilesystemRoot(path))) if allow_degraded => {
+                tracing::warn!(
+                    "refusing to index {} (home or filesystem root); the server stays up but search tools return nothing",
+                    path.display()
+                );
+                FffEngine::degraded(&root.to_string_lossy())
+            }
+            Err(e) => return Err(e),
+        };
         let embedder = build_embedder(&config.embedding)?;
         let vectors = Arc::new(
             LanceDbVectorStore::open(
