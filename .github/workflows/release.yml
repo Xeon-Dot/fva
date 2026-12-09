@@ -15,6 +15,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # sccache's GHA backend is not accelerated by Blacksmith, so keep its cache
+  # on disk and persist it through actions/cache (which is colocated).
+  SCCACHE_DIR: ${{ runner.temp }}/sccache
+  SCCACHE_CACHE_SIZE: 4G
 
 jobs:
   build:
@@ -59,6 +63,14 @@ jobs:
 
       - name: Setup sccache
         uses: mozilla-actions/sccache-action@v0.0.10
+
+      - name: Restore sccache cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            sccache-${{ matrix.target }}-
 
       - name: Restore cargo cache
         uses: Swatinem/rust-cache@v2
