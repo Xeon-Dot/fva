@@ -76,7 +76,10 @@ impl WikiStore {
 
         if store.persist_path.exists()
             && let Ok(bytes) = std::fs::read(&store.persist_path)
-            && let Ok(snapshot) = bincode::deserialize::<WikiSnapshot>(&bytes)
+            && let Ok((snapshot, _)) = bincode::serde::decode_from_slice::<WikiSnapshot, _>(
+                &bytes,
+                bincode::config::legacy(),
+            )
         {
             *store.entries.write().unwrap() = snapshot.entries;
         }
@@ -552,7 +555,7 @@ impl WikiStore {
         let snapshot = WikiSnapshot {
             entries: self.entries.read().unwrap().clone(),
         };
-        let bytes = bincode::serialize(&snapshot)
+        let bytes = bincode::serde::encode_to_vec(&snapshot, bincode::config::legacy())
             .map_err(|e| FvaError::Wiki(format!("wiki serialize: {e}")))?;
         std::fs::write(&self.persist_path, bytes)?;
         Ok(())

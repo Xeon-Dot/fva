@@ -7,7 +7,8 @@ pub use builder::extract_edges;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use bincode::{deserialize, serialize};
+use bincode::config::legacy;
+use bincode::serde::{decode_from_slice, encode_to_vec};
 use petgraph::Direction;
 use petgraph::graph::{DiGraph, NodeIndex};
 use serde::{Deserialize, Serialize};
@@ -93,7 +94,7 @@ impl CallGraphStore {
         // Load full snapshot if exists
         if store.path.exists()
             && let Ok(bytes) = std::fs::read(&store.path)
-            && let Ok(snapshot) = deserialize::<CallGraphSnapshot>(&bytes)
+            && let Ok((snapshot, _)) = decode_from_slice::<CallGraphSnapshot, _>(&bytes, legacy())
         {
             store.load_snapshot(snapshot);
             tracing::info!(
@@ -324,8 +325,8 @@ impl CallGraphStore {
             callee_names,
         };
 
-        let bytes =
-            serialize(&snapshot).map_err(|e| FvaError::Other(format!("graph serialize: {e}")))?;
+        let bytes = encode_to_vec(&snapshot, legacy())
+            .map_err(|e| FvaError::Other(format!("graph serialize: {e}")))?;
         std::fs::write(&self.path, bytes)?;
 
         tracing::info!(

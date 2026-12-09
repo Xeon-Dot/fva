@@ -3,16 +3,18 @@
 //! Supports all 306+ tree-sitter grammars via [`tree_sitter_language_pack`].
 
 use tree_sitter_language_pack::{
-    ProcessConfig, StructureItem, StructureKind, detect_language_from_content,
-    detect_language_from_path, process,
+    Pack, ProcessConfig, StructureItem, StructureKind, detect_language_from_content,
+    detect_language_from_path,
 };
 
 /// Multi-language Tree-sitter parser backed by the global language-pack registry.
-pub struct AstParser;
+pub struct AstParser {
+    pack: Pack,
+}
 
 impl AstParser {
     pub fn new() -> Self {
-        Self
+        Self { pack: Pack::new() }
     }
 
     /// Detect tree-sitter language from file path and optional source (shebang).
@@ -28,7 +30,7 @@ impl AstParser {
     /// Extract semantic chunks from source using tree-sitter structure analysis.
     pub fn extract_chunks(&self, language: &str, source: &str) -> Vec<RawChunk> {
         let config = ProcessConfig::new(language);
-        match process(source, &config) {
+        match self.pack.process(source, &config) {
             Ok(result) => {
                 let mut chunks = Vec::new();
                 collect_structure_chunks(&result.structure, source, &mut chunks);
