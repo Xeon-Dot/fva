@@ -17,7 +17,7 @@ env:
   CARGO_INCREMENTAL: 0
   # sccache's GHA backend is not accelerated by Blacksmith, so keep its cache
   # on disk and persist it through actions/cache (which is colocated).
-  SCCACHE_DIR: ${{ runner.temp }}/sccache
+  SCCACHE_DIR: ${{ github.workspace }}/.sccache
   SCCACHE_CACHE_SIZE: 4G
 
 jobs:
@@ -67,7 +67,7 @@ jobs:
       - name: Restore sccache cache
         uses: actions/cache@v5
         with:
-          path: ${{ runner.temp }}/sccache
+          path: ${{ github.workspace }}/.sccache
           key: sccache-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             sccache-${{ matrix.target }}-
