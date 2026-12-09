@@ -6,6 +6,7 @@ pub mod store;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use ignore::WalkBuilder;
@@ -51,6 +52,8 @@ pub struct Indexer {
     vectors: Arc<LanceDbVectorStore>,
     graph: Arc<CallGraphStore>,
     bm25: Arc<Bm25Index>,
+    /// Dedicated index pool when `max_threads > 0`; `None` = rayon's global pool.
+    pool: Option<Arc<rayon::ThreadPool>>,
 }
 
 /// Sync phase result: one entry per indexed file, ready for the async commit phase.
@@ -69,6 +72,7 @@ impl Indexer {
         let root = dunce::canonicalize(&root).unwrap_or(root);
         let root = dunce::simplified(&root).to_path_buf();
         let is_git_repo = git2::Repository::discover(&root).is_ok();
+        let pool = build_thread_pool(config.max_threads);
         Self {
             root,
             config,
@@ -81,6 +85,7 @@ impl Indexer {
             vectors,
             graph,
             bm25,
+            pool,
         }
     }
 
@@ -144,27 +149,13 @@ impl Indexer {
         tracing::info!("indexing {} source files", files.len());
 
         // Phase 1 (rayon, sync, CPU-bound): read -> parse -> chunk -> embed
-        let counter = std::sync::atomic::AtomicUsize::new(0);
-        let parsed: Vec<ParsedFile> = files
-            .par_iter()
-            .filter_map(|f| {
-                let res = match self.parse_and_embed(f) {
-                    Ok(Some(v)) => Some(v),
-                    Ok(None) => None,
-                    Err(e) => {
-                        tracing::warn!("failed to index {}: {e}", f.display());
-                        None
-                    }
-                };
-                if let Some(ref pb) = progress {
-                    let n = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    if n.is_multiple_of(8) || n == files.len() {
-                        pb.set_position(n as u64);
-                    }
-                }
-                res
-            })
-            .collect();
+        let counter = AtomicUsize::new(0);
+        let parsed = match &self.pool {
+            Some(pool) => {
+                pool.install(|| self.parse_files_parallel(&files, progress.as_ref(), &counter))
+            }
+            None => self.parse_files_parallel(&files, progress.as_ref(), &counter),
+        };
         if let Some(ref pb) = progress {
             pb.set_position(files.len() as u64);
         }
@@ -248,6 +239,35 @@ impl Indexer {
         let texts = crate::vector::chunk_texts(&chunks);
         let vectors = self.embedder.embed(&texts)?;
         Ok(Some((relative, content_hash, chunks, vectors)))
+    }
+
+    /// CPU-bound stage, run on the index pool (or rayon's global pool).
+    fn parse_files_parallel(
+        &self,
+        files: &[PathBuf],
+        progress: Option<&ProgressBar>,
+        counter: &AtomicUsize,
+    ) -> Vec<ParsedFile> {
+        files
+            .par_iter()
+            .filter_map(|f| {
+                let res = match self.parse_and_embed(f) {
+                    Ok(Some(v)) => Some(v),
+                    Ok(None) => None,
+                    Err(e) => {
+                        tracing::warn!("failed to index {}: {e}", f.display());
+                        None
+                    }
+                };
+                if let Some(pb) = progress {
+                    let n = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    if n.is_multiple_of(8) || n == files.len() {
+                        pb.set_position(n as u64);
+                    }
+                }
+                res
+            })
+            .collect()
     }
 
     async fn commit_file(
@@ -383,6 +403,24 @@ impl Indexer {
     }
 }
 
+/// Build the dedicated index pool; `None` keeps rayon's global pool (all cores).
+fn build_thread_pool(max_threads: usize) -> Option<Arc<rayon::ThreadPool>> {
+    if max_threads == 0 {
+        return None;
+    }
+    match rayon::ThreadPoolBuilder::new()
+        .num_threads(max_threads)
+        .thread_name(|i| format!("fva-index-{i}"))
+        .build()
+    {
+        Ok(pool) => Some(Arc::new(pool)),
+        Err(e) => {
+            tracing::warn!("cannot build {max_threads}-thread index pool: {e}; using default pool");
+            None
+        }
+    }
+}
+
 fn should_show_progress() -> bool {
     use std::io::IsTerminal;
     std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none()
@@ -401,4 +439,16 @@ fn build_progress_bar(len: u64) -> Option<ProgressBar> {
         .progress_chars("█▉▊▋▌▍▎▏ "),
     );
     Some(pb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_pool_respects_max_threads() {
+        assert!(build_thread_pool(0).is_none(), "0 keeps the global pool");
+        let pool = build_thread_pool(2).expect("pool");
+        assert_eq!(pool.current_num_threads(), 2);
+    }
 }

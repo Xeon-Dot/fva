@@ -39,6 +39,8 @@ pub struct IndexerConfig {
     pub respect_gitignore: bool,
     /// Seconds between background rescans while `fva serve` runs (0 = index once).
     pub rescan_secs: u64,
+    /// Worker threads for the index phase (0 = all available cores).
+    pub max_threads: usize,
 }
 
 impl Default for IndexerConfig {
@@ -47,6 +49,7 @@ impl Default for IndexerConfig {
             max_file_size: default_max_file_size(),
             respect_gitignore: default_true(),
             rescan_secs: default_rescan_secs(),
+            max_threads: 0,
         }
     }
 }
@@ -435,6 +438,18 @@ mod tests {
             .expect("load");
 
         assert!((config.query.vector_weight - 0.2).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn indexer_max_threads_defaults_to_all_cores_and_parses_from_config() {
+        assert_eq!(Config::default().indexer.max_threads, 0);
+
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path();
+        fs::write(root.join("fva.toml"), "[indexer]\nmax_threads = 2\n").unwrap();
+
+        let config = Config::load_layered(None, Some(root.to_str().unwrap()), None).expect("load");
+        assert_eq!(config.indexer.max_threads, 2);
     }
 
     #[test]

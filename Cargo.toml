@@ -1,6 +1,6 @@
 [package]
 name = "fva"
-version = "1.4.5"
+version = "1.5.0"
 edition = "2024"
 description = "FFF · Vector · AST — hybrid codebase intelligence engine for AI coding agents"
 license = "MIT"

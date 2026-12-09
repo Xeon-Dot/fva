@@ -32,6 +32,10 @@ struct Cli {
     #[arg(long, global = true, env = "RUST_LOG")]
     log_level: Option<String>,
 
+    /// Worker threads for indexing (0 = all available cores).
+    #[arg(long, global = true, value_name = "N")]
+    threads: Option<usize>,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -240,7 +244,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let config = Config::load(cli.config.as_deref(), cli.path.as_deref())?;
+    let mut config = Config::load(cli.config.as_deref(), cli.path.as_deref())?;
+    if let Some(n) = cli.threads {
+        config.indexer.max_threads = n;
+    }
     init_logging(&config, cli.log_level.as_deref());
 
     let root = config.resolve_root(cli.path.as_deref())?;
