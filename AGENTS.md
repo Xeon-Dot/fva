@@ -36,13 +36,17 @@ Requires Rust 1.75+. Uses sccache (configured in `.cargo/config.toml`).
 | Wiki         | `src/wiki/`      | Markdown knowledge base with semantic search                                  |
 | Config       | `src/config.rs`  | TOML config: project `.fva.toml` > global `~/.config/fva/config.toml`         |
 
+## Release
+
+- After a version bump, the follow-up commit & push are not done until a **prerelease** is created for the new tag: `gh release create vX.Y.Z --target main --prerelease`. The Release workflow builds on `prereleased` and promotes to latest on success.
+
 ## Conventions
 
 - `Arc` for shared subsystems (indexer, vectors, graph, embedder, wiki)
 - `Embedder` is the **only trait** in the crate; all providers implement `Arc<dyn Embedder>`
 - Errors via `thiserror` (`FvaError` / `Result<T>`)
 - Async: tokio with `#[tokio::main]`
-- Data dir: `.fva/` (auto-created, auto-gitignored with `*`)
+- Data dir: `.fva/` in a git repo (auto-created, auto-gitignored with `*`); non-git roots keep state in `~/.cache/fva/projects/<name>-<hash>` so FVA's own writes stay out of the watched tree
 - Test data dir: `.fva-test/` (also gitignored)
 - Config precedence: CLI flags > project `fva.toml` > global config > defaults
 - Logging: `tracing` + `tracing-subscriber`, controlled by `RUST_LOG` or config `mcp.log_level`
